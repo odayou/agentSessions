@@ -2,7 +2,7 @@
 // 声明式适配器清单（agentList §6.2）：新增解析器 = 一份 JSON，不改代码、不重发客户端。
 // 三源合并：内置清单（adapters/manifests/，随包）+ 用户清单（~/.agentsessions/adapters/）+
 // 远端清单仓库（config.manifestRepo，定时拉取、失败回退缓存）。优先级：用户 > 远端 > 内置；
-// 与内置硬编码适配器同 id 的清单在 detect/scan 侧被硬编码优先覆盖。
+// 用户/远端清单与硬编码适配器同 id 时由清单接管 detect/scan（内置清单不覆盖硬编码）。
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -84,6 +84,11 @@ function validate(m) {
     if (c.part && (!isSqlIdent(c.part.table) || !isSqlIdent(c.part.messageId) || !isSqlIdent(c.part.data))) {
       return 'sqlite.part 表/列映射不合法'
     }
+    if (c.message && c.message.allowEmptyUser !== undefined && typeof c.message.allowEmptyUser !== 'boolean') return 'sqlite.message.allowEmptyUser 必须为布尔值'
+    if (c.part && c.part.includeOutput !== undefined && typeof c.part.includeOutput !== 'boolean') return 'sqlite.part.includeOutput 必须为布尔值'
+    if (c.part && c.part.subjectToolNames !== undefined && typeof c.part.subjectToolNames !== 'boolean') return 'sqlite.part.subjectToolNames 必须为布尔值'
+    if (c.part && c.part.outputMaxChars !== undefined && (!Number.isFinite(Number(c.part.outputMaxChars)) || Number(c.part.outputMaxChars) < 0)) return 'sqlite.part.outputMaxChars 必须为非负数字'
+    if (m.session && m.session.modelTemplate !== undefined && typeof m.session.modelTemplate !== 'string') return 'session.modelTemplate 必须为字符串'
     if (c.mirrorTables !== undefined) {
       if (!Array.isArray(c.mirrorTables)) return 'sqlite.mirrorTables 必须为数组'
       for (const mt of c.mirrorTables) {
@@ -222,6 +227,7 @@ function remoteManifests(repo, refreshMinutes) {
 
 // —— 加载与合并（带 3s 进程内缓存，避免同一次扫描内重复读盘）——
 let cache = { at: 0, key: '', list: [] }
+let sourceMap = new Map()
 function loadManifests(cfg) {
   const repo = cfg && typeof cfg.manifestRepo === 'string' ? cfg.manifestRepo.trim() : ''
   const refresh = cfg && Number.isFinite(Number(cfg.manifestRefreshMinutes)) ? Number(cfg.manifestRefreshMinutes) : 60
@@ -232,10 +238,20 @@ function loadManifests(cfg) {
   const user = readDirManifests(userDir())
   const remote = repo && refresh > 0 ? remoteManifests(repo, refresh) : []
   const byId = new Map()
-  for (const m of [...builtin, ...remote, ...user]) byId.set(m.id, m) // 用户 > 远端 > 内置
+  const src = new Map()
+  for (const [group, source] of [[builtin, 'builtin'], [remote, 'remote'], [user, 'user']]) {
+    for (const m of group) { byId.set(m.id, m); src.set(m.id, source) } // 用户 > 远端 > 内置
+  }
   const list = [...byId.values()]
   cache = { at: Date.now(), key, list }
+  sourceMap = src
   return list
+}
+
+// 用户/远端清单同 id 时接管硬编码适配器；内置清单不接管（避免随包清单意外替换核心适配器）
+function overridesHardcoded(id, cfg) {
+  loadManifests(cfg)
+  return sourceMap.get(id) === 'user' || sourceMap.get(id) === 'remote'
 }
 
 function manifestOf(id, cfg) {
@@ -262,5 +278,5 @@ function entryFor(id, cfg) {
 
 module.exports = {
   BUILTIN_DIR, userDir, resolveRoot, validate, ruleDetect, httpGet,
-  loadManifests, manifestOf, hasAdapter, labelOf, manifestIds, entryFor,
+  loadManifests, manifestOf, hasAdapter, labelOf, manifestIds, entryFor, overridesHardcoded,
 }

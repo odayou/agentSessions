@@ -196,21 +196,27 @@ const AGENTS = {
 function detectAll(cfg) {
   const out = []
   for (const [id, a] of Object.entries(AGENTS)) {
+    if (manifest.overridesHardcoded(id, cfg)) continue // 用户/远端清单接管该 id
     if (a.detect()) out.push({ id, label: a.label })
   }
-  // 声明式清单 agent（agentList §6.2）：硬编码优先，清单只补位；探测规则走清单 detect.dirs/bins
+  // 声明式清单 agent（agentList §6.2）：用户/远端清单可接管同 id 硬编码；探测规则走清单 detect.dirs/bins；
+  // 接管方未写 detect 时沿用内置 AGENTS 的探测，避免漏检。
   for (const m of manifest.loadManifests(cfg)) {
-    if (AGENTS[m.id] || out.some((x) => x.id === m.id)) continue
-    if (manifest.ruleDetect(m.detect)) out.push({ id: m.id, label: m.label })
+    if (out.some((x) => x.id === m.id)) continue
+    if (manifest.ruleDetect(m.detect) || (manifest.overridesHardcoded(m.id, cfg) && AGENTS[m.id] && AGENTS[m.id].detect())) {
+      out.push({ id: m.id, label: m.label })
+    }
   }
   return out
 }
 
-// 全量 agent 注册表（设置页 agentPaths 配置列表用）：硬编码 AGENTS 在前，清单 agent 补位，
+// 全量 agent 注册表（设置页 agentPaths 配置列表用）：被清单接管的 id 以清单条目为准，
 // 不按探测结果过滤（未安装的也要露出配置行）；运行期新增清单即时可见
 function agentRegistry(cfg) {
   const out = []
-  for (const [id, a] of Object.entries(AGENTS)) out.push({ id, label: a.label })
+  for (const [id, a] of Object.entries(AGENTS)) {
+    if (!manifest.overridesHardcoded(id, cfg)) out.push({ id, label: a.label })
+  }
   for (const m of manifest.loadManifests(cfg)) {
     if (out.some((x) => x.id === m.id)) continue
     out.push({ id: m.id, label: m.label })

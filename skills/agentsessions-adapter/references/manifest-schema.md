@@ -36,7 +36,9 @@
 - `sqlite.candidates`：库文件路径数组（`~/` 展开）。
 - `session{table,id,cwd,title,model,createdAt,updatedAt}`；`message{table,id,sessionId,data,time}`；`part{table,messageId,data,textTypes,thinkTypes,toolTypes}`。
 - `mirrorTables: [{table,column}]`：登记的 session id 会被排除（避免镜像重复索引）。
+- 兼容增强开关：`message.allowEmptyUser`（无文本 user 消息也建轮，保留「空 user + 助手回复」轮次）、`part.includeOutput` + `part.outputMaxChars`（把工具回执并入 toolInput 并截断）、`part.subjectToolNames`（主题分类参考工具名）、`session.modelTemplate`（如 `{providerID}/{id}`，归一化 JSON 模型字段）。
 - 库文件不受 `maxFileSizeMB` 限制；一个库可含多会话。
+- 优先级：用户/远端清单与硬编码适配器同 id 时由清单接管 detect/scan，硬编码只作加载失败回落；内置清单不覆盖硬编码。
 
 ## Markdown 引擎
 

@@ -6,6 +6,7 @@
 2. [豆包案例：从快照到会话正文](#豆包案例从快照到会话正文)
 3. [清单映射与验证结果](#清单映射与验证结果)
 4. [搜索缺失的根因模式](#搜索缺失的根因模式)
+5. [反向实验：把内置 OpenCode 适配器转成清单](#反向实验把内置-opencode-适配器转成清单)
 
 ## 四步发现法
 
@@ -48,3 +49,11 @@
    - 修复：L3/L4 排序改 `COALESCE(t.timestamp, s.updated_at) DESC`。
 
 排查时先复现三条请求（默认 / agent 过滤 / 项目过滤），观察 `total`、`depth`、命中 `layer` 与 `seq`，再决定是否改清单或改搜索层。改完后端代码要重启 bridge/桌面应用（Node 模块缓存）。
+
+## 反向实验：把内置 OpenCode 适配器转成清单
+
+方法：读 `adapters/opencode.js` → 提取 session/message/part 表与列映射 → 写 `sqlite` 清单 → `verify_adapter.js` 端到端验证 → 与内置 `scan()` 逐字段对比。这是"清单能不能表达某条解析规则"的判定模板。
+
+首轮复刻 81 会话 / 344 轮（内置 360），差异集中在四处：空文本 user 消息的轮次被丢弃、tool part 不含回执、model 为原始 JSON 串、主题分类没带工具名。给 sqlite 引擎补上通用开关（`allowEmptyUser` / `includeOutput` / `subjectToolNames` / `modelTemplate`）后，同一清单达到 81 会话 / 360 轮，思考轮次、主题、模型均与内置一致，工具正文字符量约 99%。
+
+结论：清单能表达大部分"规则"，但遇到引擎缺口时先考虑**通用开关**，不要直接给单个工具写硬编码。用户/远端清单与硬编码同 id 时会接管 detect/scan，硬编码只作清单加载失败回落，因此在线调解析细节不必发客户端。

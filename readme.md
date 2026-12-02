@@ -157,7 +157,7 @@ node src/cli.js search "连接池" --depth 3       # 搜索（depth 1=标题 2=�
 ```
 agentSessions/
 ├── src/                  # 核心采集/解析（Node，CommonJS）
-│   ├── detect.js         #   agent 安装检测（硬编码优先，清单补位）+ 全量注册表
+│   ├── detect.js         #   agent 安装检测（用户/远端清单同 id 可覆盖硬编码）+ 全量注册表
 │   ├── manifest.js       #   声明式清单：schema 校验 + 三源合并（用户目录 > 远端 > 内置）
 │   ├── engines.js        #   通用格式引擎：jsonl / json / sqlite / external / markdown
 │   ├── scan.js           #   增量扫描调度（mtime+size 指纹；多库遍历 / 外部进程协议 / 单文件多会话）
@@ -319,7 +319,7 @@ $env:TAURI_BUNDLER_TOOLS_GITHUB_MIRROR="https://gh-proxy.com"
   刷新间隔由 `manifestRefreshMinutes` 控制（默认 60 分钟，拉取失败自动回退内置/缓存）
 - **贡献者**：fork 官方清单仓库 → 在 `agent-manifests.json` 的 `manifests` 数组中新增/修正清单条目 → 提交 PR；合并后所有用户在下一个刷新周期自动获得
 - **仓库维护者**：审阅并合并 PR；仓库种子文件即 [docs/manifest-repo/agent-manifests.json](docs/manifest-repo/agent-manifests.json)（顶层 `{"manifests": []}`）
-- 合并优先级：用户目录（`~/.agentsessions/adapters/`，本地试验/私有清单用）> 远端 > 内置，同名 id 高优先级覆盖
+- 合并优先级：用户目录（`~/.agentsessions/adapters/`，本地试验/私有清单用）> 远端 > 内置，同名 id 高优先级覆盖。用户/远端清单与硬编码适配器同 id 时也由清单接管 detect/scan，硬编码仅在清单加载失败时回落——不需要移除内置适配器即可在线调整解析细节
 
 #### 适配器发现 Skill（给 AI 用的接入助手）
 

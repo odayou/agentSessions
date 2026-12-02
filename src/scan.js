@@ -114,17 +114,19 @@ async function runScan(dbPath, { only, cfg } = {}) {
     if (excluded > 0) stats.excluded = excluded
     for (const { id } of detected) {
       if (only && id !== only) continue
-      // agent 注册表条目：硬编码 AGENTS 优先，清单 agent 补位（agentList §6.2）
-      const ag = AGENTS[id] || manifest.entryFor(id, cfg2) || {}
-      // 适配器解析：硬编码模块优先；无硬编码时按清单经通用格式引擎驱动。
+      // 用户/远端清单同 id 时接管硬编码（内置清单不接管）；未接管时保持硬编码优先
+      const override = manifest.overridesHardcoded(id, cfg2)
+      const ag = (override ? manifest.entryFor(id, cfg2) : null) || AGENTS[id] || manifest.entryFor(id, cfg2) || {}
+      // 适配器解析：清单接管时优先通用引擎；构造失败再回落硬编码，避免坏清单让 agent 彻底失效。
       // per-agent 隔离：单个清单/适配器构造失败（如非法正则）只降级该 agent，不中断整次扫描
       let adapter = null
       try {
-        if (ADAPTERS[id]) adapter = require(ADAPTERS[id])
-        else {
-          const m = manifest.manifestOf(id, cfg2)
-          if (m) adapter = engines.adapterFor(m)
+        const m = manifest.manifestOf(id, cfg2)
+        if (override && m) {
+          try { adapter = engines.adapterFor(m) } catch { /* 回落硬编码 */ }
         }
+        if (!adapter && ADAPTERS[id]) adapter = require(ADAPTERS[id])
+        else if (!adapter && m) adapter = engines.adapterFor(m)
       } catch (e) {
         stats.agents.push({ id, label: ag.label || id, status: 'error', error: '适配器加载失败：' + e.message })
         continue

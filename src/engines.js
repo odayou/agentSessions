@@ -226,12 +226,33 @@ function recordAdapter(m) {
 
 // —— SQLite 引擎（OpenCode 兼容 schema，只读直读）——
 // 清单字段：sqlite{candidates,session{table,id,cwd,title,model,createdAt,updatedAt},
-//   message{table,id,sessionId,data,time},part{table,messageId,data,textTypes,thinkTypes,toolTypes}}
+//   message{table,id,sessionId,data,time,allowEmptyUser},
+//   part{table,messageId,data,textTypes,thinkTypes,toolTypes,includeOutput,outputMaxChars,subjectToolNames}}
+// 兼容增强：allowEmptyUser 保留「无文本 user 消息 + 助手回复」的轮次；includeOutput 把工具回执
+// 并入 toolInput；modelTemplate 归一化 JSON 模型字段；subjectToolNames 让主题分类参考工具名。
+function asString(v) {
+  if (v == null) return ''
+  if (typeof v === 'string') return v
+  if (typeof v === 'object') { try { return JSON.stringify(v) } catch { return String(v) } }
+  return String(v)
+}
+function formatModel(v, tpl) {
+  if (v == null || !tpl) return v == null ? null : String(v)
+  let obj = v
+  if (typeof v === 'string') { try { obj = JSON.parse(v) } catch { return v } }
+  if (!obj || typeof obj !== 'object') return String(v)
+  return tpl.replace(/\{([A-Za-z0-9_]+)\}/g, (_m, k) => obj[k] != null ? String(obj[k]) : '')
+}
 function sqliteAdapter(m) {
   const conf = m.sqlite
   const TEXT_TYPES = conf.part && Array.isArray(conf.part.textTypes) ? conf.part.textTypes : ['text']
   const THINK_TYPES = conf.part && Array.isArray(conf.part.thinkTypes) ? conf.part.thinkTypes : ['reasoning']
   const TOOL_TYPES = conf.part && Array.isArray(conf.part.toolTypes) ? conf.part.toolTypes : ['tool']
+  const allowEmptyUser = !!(conf.message && conf.message.allowEmptyUser)
+  const includeOutput = !!(conf.part && conf.part.includeOutput)
+  const outputMax = conf.part && Number.isFinite(Number(conf.part.outputMaxChars)) ? Number(conf.part.outputMaxChars) : 4000
+  const subjectToolNames = !!(conf.part && conf.part.subjectToolNames)
+  const modelTemplate = conf.session && conf.session.modelTemplate
 
   // 扫描整个库（scan.js 的 dbCandidates 分支一次性调用；库文件指纹由 scan.js 记录）
   function scan(dbFile) {
@@ -289,21 +310,36 @@ function sqliteAdapter(m) {
               else if (TOOL_TYPES.includes(type)) {
                 let input = pd.state ? pd.state.input : pd.input
                 if (input != null && typeof input !== 'string') { try { input = JSON.stringify(input) } catch { /* 保留原值 */ } }
-                tools.push({ name: String(pd.tool || pd.name || 'tool'), input: String(input || '').slice(0, 8000) })
+                const tool = { name: String(pd.tool || pd.name || 'tool'), input: asString(input).slice(0, 8000) }
+                if (includeOutput) {
+                  let out = asString(pd.state ? pd.state.output : pd.output)
+                  if (out && out.length > outputMax) out = out.slice(0, outputMax) + '[...truncated]'
+                  tool.output = out
+                }
+                tools.push(tool)
               }
             }
           } else {
             text = asText(data.content)
           }
-          if (role === 'user' && text) events.push({ ts, kind: 'user', text, thinking: '', tools: [] })
+          if (role === 'user' && (text || allowEmptyUser)) events.push({ ts, kind: 'user', text, thinking: '', tools: [] })
           else if (role === 'assistant' && (text || thinking || tools.length)) events.push({ ts, kind: 'asst', text, thinking, tools })
         }
 
         const turns = assembleTurns(events)
         if (!turns.length) continue
-        for (const t of turns) t.subject = classifyPurpose(t.userMessage || '', [])
+        for (const t of turns) {
+          let names = []
+          if (subjectToolNames) {
+            for (const line of (t.toolInput || '').split('\n')) {
+              try { const o = JSON.parse(line); if (o && o.name) names.push(String(o.name)) } catch { /* 非 JSON 行忽略 */ }
+            }
+          }
+          t.subject = classifyPurpose(t.userMessage || '', names)
+        }
 
-        const model0 = conf.session.model && s[conf.session.model] != null ? String(s[conf.session.model]) : null
+        const model0 = conf.session.model && s[conf.session.model] != null
+          ? formatModel(s[conf.session.model], modelTemplate) : null
         out.push({
           session: {
             agentSessionId: sid,
